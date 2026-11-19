@@ -169,4 +169,29 @@ describe("NetworkTable", () => {
     expect(html.match(/disabled=""/g)).toHaveLength(3);
     expect(html).toContain('colSpan="8"');
   });
+
+  it("explains that the search filter hides captured requests", () => {
+    const html = renderToStaticMarkup(
+      <NetworkTable
+        flows={[]}
+        totalFlowCount={87}
+        selectedFlowId={null}
+        checkedFlowIds={new Set()}
+        isExporting={false}
+        searchQuery="purchase"
+        onClearSearch={() => undefined}
+        onSelect={() => undefined}
+        onToggleChecked={() => undefined}
+        onToggleAllVisible={() => undefined}
+        onExportSelected={() => undefined}
+        onExportAll={() => undefined}
+      />,
+    );
+
+    expect(html).toContain("No requests match");
+    expect(html).toContain("purchase");
+    expect(html).toContain("87 captured requests are hidden by the search filter.");
+    expect(html).toContain("Clear search");
+    expect(html).not.toContain("No network requests captured");
+  });
 });

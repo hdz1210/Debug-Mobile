@@ -537,6 +537,8 @@ function App() {
             onSelect={setSelectedFlowId}
             onToggleAllVisible={handleToggleAllVisible}
             onToggleChecked={handleToggleChecked}
+            searchQuery={searchQuery}
+            onClearSearch={() => setSearchQuery("")}
           />
           <div
             className={`workspace-resizer ${isResizing ? "resizing" : ""}`}

@@ -13,6 +13,8 @@ type NetworkTableProps = {
   onToggleAllVisible: (checked: boolean) => void;
   onExportSelected: () => void;
   onExportAll: () => void;
+  searchQuery?: string;
+  onClearSearch?: () => void;
 };
 
 function contentType(flow: NetworkFlow): string {
@@ -52,6 +54,8 @@ export function NetworkTable({
   onToggleAllVisible,
   onExportSelected,
   onExportAll,
+  searchQuery = "",
+  onClearSearch,
 }: NetworkTableProps) {
   const checkedVisibleCount = flows.reduce(
     (count, flow) => count + (checkedFlowIds.has(flow.id) ? 1 : 0),
@@ -132,12 +136,28 @@ export function NetworkTable({
             {flows.length === 0 ? (
               <tr>
                 <td className="empty-state" colSpan={8}>
-                  <div className="empty-state-content">
-                    <p className="empty-state-title">No network requests captured</p>
-                    <p className="empty-state-hint">
-                      Start capture, configure your mobile phone Wi-Fi proxy or local client, and make requests.
-                    </p>
-                  </div>
+                  {totalFlowCount > 0 ? (
+                    <div className="empty-state-content">
+                      <p className="empty-state-title">
+                        No requests match &ldquo;{searchQuery.trim()}&rdquo;
+                      </p>
+                      <p className="empty-state-hint">
+                        {totalFlowCount} captured {totalFlowCount === 1 ? "request is" : "requests are"} hidden by the search filter.
+                      </p>
+                      {onClearSearch ? (
+                        <button type="button" className="button" onClick={onClearSearch}>
+                          Clear search
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <div className="empty-state-content">
+                      <p className="empty-state-title">No network requests captured</p>
+                      <p className="empty-state-hint">
+                        Start capture, configure your mobile phone Wi-Fi proxy or local client, and make requests.
+                      </p>
+                    </div>
+                  )}
                 </td>
               </tr>
             ) : (
