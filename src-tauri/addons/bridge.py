@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import base64
 import json
+import time
+import uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode
@@ -70,6 +72,19 @@ def load(loader: Any) -> None:
         typespec=str,
         default="",
         help="State file used to pause capture while keeping proxy forwarding active.",
+    )
+    loader.add_option(
+        name="appdbg_passthrough_file",
+        typespec=str,
+        default="",
+        help="File listing hosts whose TLS traffic is forwarded without interception.",
+    )
+    loader.add_option(
+        name="appdbg_auto_passthrough_file",
+        typespec=str,
+        default="",
+        help="Setting file; when enabled, hosts that reject the proxy certificate "
+        "are added to the passthrough file.",
     )
 
 
@@ -444,5 +459,157 @@ def websocket_message(flow: http.HTTPFlow) -> None:
             "data": data,
             "size": len(message.content),
             "timestamp": message.timestamp,
+        }
+    )
+
+
+TLS_FAILURE_PREFIX = "TLS handshake failed: "
+_passthrough_cache: tuple[str, float, frozenset[str]] = ("", -1.0, frozenset())
+
+
+def normalize_passthrough_host(value: str) -> str:
+    host = value.strip().lower().rstrip(".")
+    if host.startswith("*."):
+        host = host[2:]
+    return host
+
+
+def _passthrough_hosts() -> frozenset[str]:
+    global _passthrough_cache
+    try:
+        path = str(ctx.options.appdbg_passthrough_file).strip()
+    except (AttributeError, RuntimeError):
+        return frozenset()
+    if not path:
+        return frozenset()
+    try:
+        modified = Path(path).stat().st_mtime
+    except OSError:
+        return frozenset()
+    cached_path, cached_modified, cached_hosts = _passthrough_cache
+    if cached_path == path and cached_modified == modified:
+        return cached_hosts
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return cached_hosts if cached_path == path else frozenset()
+    hosts = frozenset(
+        host for host in (normalize_passthrough_host(line) for line in lines) if host
+    )
+    _passthrough_cache = (path, modified, hosts)
+    return hosts
+
+
+def host_is_passthrough(host: str | None, hosts: frozenset[str]) -> bool:
+    """Match a host and every subdomain of a listed host."""
+    if not host or not hosts:
+        return False
+    candidate = normalize_passthrough_host(host)
+    return any(candidate == entry or candidate.endswith("." + entry) for entry in hosts)
+
+
+def _connection_host(context: Any, sni: str | None) -> tuple[str, int]:
+    address = getattr(getattr(context, "server", None), "address", None) or ("", 443)
+    host = sni or str(address[0] or "")
+    try:
+        port = int(address[1])
+    except (IndexError, TypeError, ValueError):
+        port = 443
+    return host, port
+
+
+def tls_clienthello(data: Any) -> None:
+    sni = getattr(data.client_hello, "sni", None)
+    host, _port = _connection_host(data.context, sni)
+    if host_is_passthrough(host, _passthrough_hosts()):
+        # Forward the encrypted bytes untouched so apps that pin their
+        # certificate keep working; the traffic is not decrypted or captured.
+        data.ignore_connection = True
+
+
+AUTO_PASSTHROUGH_NOTE = " Passed through automatically; the next connection is not decrypted."
+
+
+def _auto_passthrough_enabled() -> bool:
+    try:
+        path = str(ctx.options.appdbg_auto_passthrough_file).strip()
+    except (AttributeError, RuntimeError):
+        return False
+    if not path:
+        return False
+    try:
+        return Path(path).read_text(encoding="ascii").strip() != "disabled"
+    except FileNotFoundError:
+        return True
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _add_passthrough_host(host: str) -> bool:
+    """Append a host to the passthrough file; returns True when it was added."""
+    global _passthrough_cache
+    try:
+        path = str(ctx.options.appdbg_passthrough_file).strip()
+    except (AttributeError, RuntimeError):
+        return False
+    if not path:
+        return False
+    entry = normalize_passthrough_host(host)
+    if not entry or host_is_passthrough(entry, _passthrough_hosts()):
+        return False
+    try:
+        existing = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        existing = ""
+    except OSError:
+        return False
+    separator = "" if not existing or existing.endswith("\n") else "\n"
+    try:
+        Path(path).write_text(f"{existing}{separator}{entry}\n", encoding="utf-8")
+    except OSError:
+        return False
+    _passthrough_cache = ("", -1.0, frozenset())
+    return True
+
+
+def tls_failed_client(data: Any) -> None:
+    """Surface handshakes the client rejected (typically certificate pinning).
+
+    With auto passthrough on, the host is also added to the passthrough list
+    so the app's retry goes through untouched and it stays online.
+    """
+    message = str(getattr(data.conn, "error", None) or "")
+    if message == "connection closed early":
+        return
+    host, port = _connection_host(data.context, getattr(data.conn, "sni", None))
+    if not host:
+        return
+    added = _auto_passthrough_enabled() and _add_passthrough_host(host)
+    if not _capture_enabled():
+        return
+    if added:
+        message = (message or "the client closed the connection") + AUTO_PASSTHROUGH_NOTE
+    started_at = getattr(data.conn, "timestamp_start", None) or time.time()
+    flow_id = f"tls-{uuid.uuid4()}"
+    authority = host if port == 443 else f"{host}:{port}"
+    emit(
+        {
+            "event": "request_started",
+            "flowId": flow_id,
+            "method": "CONNECT",
+            "url": f"https://{authority}/",
+            "host": host,
+            "port": port,
+            "scheme": "https",
+            "httpVersion": "TLS",
+            "headers": [],
+            "startedAt": started_at,
+        }
+    )
+    emit(
+        {
+            "event": "flow_error",
+            "flowId": flow_id,
+            "message": TLS_FAILURE_PREFIX + (message or "the client closed the connection"),
         }
     )

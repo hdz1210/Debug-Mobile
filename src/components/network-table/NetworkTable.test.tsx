@@ -194,4 +194,34 @@ describe("NetworkTable", () => {
     expect(html).toContain("Clear search");
     expect(html).not.toContain("No network requests captured");
   });
+
+  it("labels rejected TLS handshakes instead of a generic failure", () => {
+    const tlsFlow: NetworkFlow = {
+      id: "tls-1",
+      method: "CONNECT",
+      url: "https://api.example.com/",
+      host: "api.example.com",
+      websocketMessages: [],
+      state: "failed",
+      error: "TLS handshake failed: bad certificate",
+    };
+    const html = renderToStaticMarkup(
+      <NetworkTable
+        flows={[tlsFlow]}
+        totalFlowCount={1}
+        selectedFlowId={null}
+        checkedFlowIds={new Set()}
+        isExporting={false}
+        onSelect={() => undefined}
+        onToggleChecked={() => undefined}
+        onToggleAllVisible={() => undefined}
+        onExportSelected={() => undefined}
+        onExportAll={() => undefined}
+      />,
+    );
+
+    expect(html).toContain('data-status="failed"');
+    expect(html).toContain(">TLS</span>");
+    expect(html).toContain('title="TLS handshake failed: bad certificate"');
+  });
 });

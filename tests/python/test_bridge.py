@@ -64,6 +64,8 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(loader.options[1]["default"])
         self.assertEqual(loader.options[2]["name"], "appdbg_capture_state_file")
         self.assertEqual(loader.options[2]["default"], "")
+        self.assertEqual(loader.options[3]["name"], "appdbg_passthrough_file")
+        self.assertEqual(loader.options[4]["name"], "appdbg_auto_passthrough_file")
 
     def test_paused_capture_suppresses_new_flow_events(self) -> None:
         request = http.Request.make("GET", "https://api.example.com/items")
@@ -317,6 +319,162 @@ class BridgeTests(unittest.TestCase):
 
         self.assertEqual(event["durationMs"], 250.0)
         self.assertEqual(event["body"]["data"], '{"items":[]}')
+
+    def test_passthrough_matches_listed_hosts_and_subdomains(self) -> None:
+        hosts = frozenset({"vietnamairlines.com"})
+        self.assertTrue(bridge.host_is_passthrough("vietnamairlines.com", hosts))
+        self.assertTrue(bridge.host_is_passthrough("API.VietnamAirlines.com", hosts))
+        self.assertFalse(bridge.host_is_passthrough("notvietnamairlines.com", hosts))
+        self.assertFalse(bridge.host_is_passthrough(None, hosts))
+
+    def test_passthrough_file_is_reloaded_when_it_changes(self) -> None:
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "passthrough-hosts.txt"
+            path.write_text("*.Example.com\n\n", encoding="utf-8")
+            options = SimpleNamespace(appdbg_passthrough_file=str(path))
+            with mock.patch.object(bridge.ctx, "options", options, create=True):
+                self.assertEqual(bridge._passthrough_hosts(), frozenset({"example.com"}))
+                path.write_text("other.test\n", encoding="utf-8")
+                stat = path.stat()
+                os.utime(path, (stat.st_atime, stat.st_mtime + 5))
+                self.assertEqual(bridge._passthrough_hosts(), frozenset({"other.test"}))
+
+    def test_clienthello_ignores_passthrough_hosts(self) -> None:
+        context = SimpleNamespace(server=SimpleNamespace(address=("api.example.com", 443)))
+        bypassed = SimpleNamespace(
+            context=context,
+            client_hello=SimpleNamespace(sni="api.example.com"),
+            ignore_connection=False,
+        )
+        intercepted = SimpleNamespace(
+            context=context,
+            client_hello=SimpleNamespace(sni="cdn.other.com"),
+            ignore_connection=False,
+        )
+        with mock.patch.object(
+            bridge, "_passthrough_hosts", return_value=frozenset({"example.com"})
+        ):
+            bridge.tls_clienthello(bypassed)
+            bridge.tls_clienthello(intercepted)
+
+        self.assertTrue(bypassed.ignore_connection)
+        self.assertFalse(intercepted.ignore_connection)
+
+    def test_rejected_client_handshake_is_emitted_as_failed_flow(self) -> None:
+        data = SimpleNamespace(
+            conn=SimpleNamespace(
+                sni="api.example.com",
+                error="The client does not trust the proxy's certificate for api.example.com",
+                timestamp_start=1_700_000_000.5,
+            ),
+            context=SimpleNamespace(server=SimpleNamespace(address=("api.example.com", 443))),
+        )
+        output = io.StringIO()
+        with (
+            mock.patch.object(bridge, "_capture_enabled", return_value=True),
+            contextlib.redirect_stdout(output),
+        ):
+            bridge.tls_failed_client(data)
+
+        started, failed = [
+            json.loads(line.removeprefix(bridge.PREFIX))
+            for line in output.getvalue().splitlines()
+        ]
+        self.assertEqual(started["event"], "request_started")
+        self.assertEqual(started["method"], "CONNECT")
+        self.assertEqual(started["url"], "https://api.example.com/")
+        self.assertEqual(started["host"], "api.example.com")
+        self.assertEqual(started["startedAt"], 1_700_000_000.5)
+        self.assertEqual(failed["event"], "flow_error")
+        self.assertEqual(failed["flowId"], started["flowId"])
+        self.assertTrue(failed["message"].startswith(bridge.TLS_FAILURE_PREFIX))
+        self.assertIn("does not trust", failed["message"])
+
+    def test_early_close_and_paused_capture_emit_nothing(self) -> None:
+        data = SimpleNamespace(
+            conn=SimpleNamespace(sni="a.example.com", error="connection closed early"),
+            context=SimpleNamespace(server=SimpleNamespace(address=("a.example.com", 443))),
+        )
+        output = io.StringIO()
+        with (
+            mock.patch.object(bridge, "_capture_enabled", return_value=True),
+            contextlib.redirect_stdout(output),
+        ):
+            bridge.tls_failed_client(data)
+        data.conn.error = "bad certificate"
+        with (
+            mock.patch.object(bridge, "_capture_enabled", return_value=False),
+            contextlib.redirect_stdout(output),
+        ):
+            bridge.tls_failed_client(data)
+
+        self.assertEqual(output.getvalue(), "")
+
+    def _tls_failure(self, host: str, error: str = "bad certificate") -> Any:
+        return SimpleNamespace(
+            conn=SimpleNamespace(sni=host, error=error, timestamp_start=1.0),
+            context=SimpleNamespace(server=SimpleNamespace(address=(host, 443))),
+        )
+
+    def test_auto_passthrough_adds_rejected_host_once(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            hosts_file = Path(directory) / "passthrough-hosts.txt"
+            hosts_file.write_text("example.com", encoding="utf-8")
+            options = SimpleNamespace(
+                appdbg_passthrough_file=str(hosts_file),
+                appdbg_auto_passthrough_file=str(Path(directory) / "missing.txt"),
+            )
+            output = io.StringIO()
+            with (
+                mock.patch.object(bridge.ctx, "options", options, create=True),
+                mock.patch.object(bridge, "_capture_enabled", return_value=True),
+                contextlib.redirect_stdout(output),
+            ):
+                bridge.tls_failed_client(self._tls_failure("api.pinned.test"))
+                bridge.tls_failed_client(self._tls_failure("API.pinned.test"))
+                bridge.tls_failed_client(self._tls_failure("cdn.example.com"))
+
+            self.assertEqual(
+                hosts_file.read_text(encoding="utf-8"),
+                "example.com\napi.pinned.test\n",
+            )
+            messages = [
+                json.loads(line.removeprefix(bridge.PREFIX)).get("message", "")
+                for line in output.getvalue().splitlines()
+            ]
+            noted = [m for m in messages if m.endswith(bridge.AUTO_PASSTHROUGH_NOTE)]
+            self.assertEqual(len(noted), 1)
+
+    def test_auto_passthrough_can_be_disabled_and_still_runs_while_paused(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            hosts_file = Path(directory) / "passthrough-hosts.txt"
+            setting = Path(directory) / "auto-passthrough.txt"
+            setting.write_text("disabled\n", encoding="ascii")
+            options = SimpleNamespace(
+                appdbg_passthrough_file=str(hosts_file),
+                appdbg_auto_passthrough_file=str(setting),
+            )
+            output = io.StringIO()
+            with (
+                mock.patch.object(bridge.ctx, "options", options, create=True),
+                mock.patch.object(bridge, "_capture_enabled", return_value=False),
+                contextlib.redirect_stdout(output),
+            ):
+                bridge.tls_failed_client(self._tls_failure("a.pinned.test"))
+                self.assertFalse(hosts_file.exists())
+
+                setting.write_text("enabled\n", encoding="ascii")
+                bridge.tls_failed_client(self._tls_failure("a.pinned.test"))
+
+            self.assertEqual(hosts_file.read_text(encoding="utf-8"), "a.pinned.test\n")
+            self.assertEqual(output.getvalue(), "")
 
 
 if __name__ == "__main__":

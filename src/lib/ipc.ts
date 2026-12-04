@@ -172,3 +172,19 @@ export function listenForBackendWarnings(
 ): Promise<UnlistenFn> {
   return listen<string>("backend-warning", (event) => callback(event.payload));
 }
+
+export function getPassthroughHosts(): Promise<string[]> {
+  return invoke<string[]>("get_passthrough_hosts");
+}
+
+export function setPassthroughHosts(hosts: string[]): Promise<string[]> {
+  return invoke<string[]>("set_passthrough_hosts", { hosts });
+}
+
+export function getAutoPassthrough(): Promise<boolean> {
+  return invoke<boolean>("get_auto_passthrough");
+}
+
+export function setAutoPassthrough(enabled: boolean): Promise<boolean> {
+  return invoke<boolean>("set_auto_passthrough", { enabled });
+}

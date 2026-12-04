@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Connections the device refuses to complete through the proxy (typically apps that pin their certificate) are listed as **TLS** rows, with an explanation in the request details.
+- **Passthrough hosts**: forward a host and its subdomains without decryption so pinned apps stay online. Add one from a TLS row or from the toolbar; changes apply to new connections without restarting capture.
+- **Automatic passthrough** (on by default): a host that refuses the proxy certificate is added to the passthrough list on its first failure, so the app's next attempt goes through with no clicks. It can be turned off in the Passthrough dialog.
+
+### Fixed
+
+- An empty network list now says when the search filter hides every captured request and offers **Clear search**.
+
 ## [0.1.11] - 2026-11-03
 
 ### Changed

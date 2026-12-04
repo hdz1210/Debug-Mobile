@@ -11,8 +11,9 @@ use diagnostics::{get_diagnostic_log_info, reveal_diagnostic_log, write_frontend
 use file_commands::save_captured_body;
 use network_info::get_network_info;
 use process_manager::{
-    CaptureManager, get_capture_status, get_proxy_config, pause_capture, restart_capture,
-    resume_capture, start_capture, stop_capture,
+    CaptureManager, get_auto_passthrough, get_capture_status, get_passthrough_hosts,
+    get_proxy_config, pause_capture, restart_capture, resume_capture, set_auto_passthrough,
+    set_passthrough_hosts, start_capture, stop_capture,
 };
 use storage::{SessionStore, delete_session, list_sessions, load_session_events, rename_session};
 use tauri::Manager;
@@ -41,6 +42,10 @@ pub fn run() {
             restart_capture,
             get_capture_status,
             get_proxy_config,
+            get_passthrough_hosts,
+            set_passthrough_hosts,
+            get_auto_passthrough,
+            set_auto_passthrough,
             get_network_info,
             save_captured_body,
             list_sessions,

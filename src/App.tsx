@@ -11,17 +11,23 @@ import { useBackendEvents } from "./hooks/use-backend-events";
 import {
   acknowledgeCertificate,
   getCertificateStatus,
+  getAutoPassthrough,
   getNetworkInfo,
+  getPassthroughHosts,
   loadSessionEvents,
   pauseCapture,
   resumeCapture,
   revealCertificate,
   revealDiagnosticLog,
   saveNetworkArchive,
+  setAutoPassthrough,
+  setPassthroughHosts,
   startCapture,
   stopCapture,
 } from "./lib/ipc";
 import { flowMatchesSearch } from "./lib/flow-search";
+import { isTlsFailure, normalizeHost } from "./lib/tls-failure";
+import { PassthroughPanel } from "./components/passthrough-panel/PassthroughPanel";
 import { serializeHar, suggestHarFileName } from "./lib/har-export";
 import { useFlowStore } from "./stores/flow-store";
 import type {
@@ -101,6 +107,11 @@ function App() {
     () => new Set(),
   );
   const [isExporting, setIsExporting] = useState(false);
+  const [passthroughHosts, setPassthroughHostList] = useState<string[]>([]);
+  const [isPassthroughOpen, setIsPassthroughOpen] = useState(false);
+  const [autoPassthroughEnabled, setAutoPassthroughEnabled] = useState(true);
+  const [isPassthroughSaving, setIsPassthroughSaving] = useState(false);
+  const [passthroughError, setPassthroughError] = useState<string | null>(null);
   const [workspaceView, setWorkspaceView] = useState<"network" | "firebase" | "branch" | "all">("network");
 
   const [splitPercent, setSplitPercent] = useState<number>(() => {
@@ -205,6 +216,49 @@ function App() {
   }, [refreshCertificateStatus]);
 
   useEffect(() => {
+    getPassthroughHosts()
+      .then(setPassthroughHostList)
+      .catch((error: unknown) => setPassthroughError(readableError(error)));
+    getAutoPassthrough()
+      .then(setAutoPassthroughEnabled)
+      .catch((error: unknown) => setPassthroughError(readableError(error)));
+  }, []);
+
+  const handleAutoPassthroughChange = async (enabled: boolean) => {
+    setIsPassthroughSaving(true);
+    setPassthroughError(null);
+    try {
+      setAutoPassthroughEnabled(await setAutoPassthrough(enabled));
+    } catch (error) {
+      setPassthroughError(readableError(error));
+    } finally {
+      setIsPassthroughSaving(false);
+    }
+  };
+
+  const savePassthroughHosts = async (hosts: string[]) => {
+    setIsPassthroughSaving(true);
+    setPassthroughError(null);
+    try {
+      setPassthroughHostList(await setPassthroughHosts(hosts));
+      return true;
+    } catch (error) {
+      setPassthroughError(readableError(error));
+      return false;
+    } finally {
+      setIsPassthroughSaving(false);
+    }
+  };
+
+  const handlePassthroughHost = async (host: string) => {
+    const normalized = normalizeHost(host);
+    if (passthroughHosts.includes(normalized)) return;
+    if (!(await savePassthroughHosts([...passthroughHosts, normalized]))) {
+      setIsPassthroughOpen(true);
+    }
+  };
+
+  useEffect(() => {
     if (bindMode !== "lan") {
       return;
     }
@@ -232,6 +286,20 @@ function App() {
     () => orderedFlowIds.map((flowId) => flowsById[flowId]),
     [flowsById, orderedFlowIds],
   );
+
+  // The proxy adds rejected hosts to the passthrough file itself when auto
+  // passthrough is on, so reload the list whenever a new TLS failure arrives.
+  const tlsFailureCount = useMemo(
+    () => orderedFlows.filter(isTlsFailure).length,
+    [orderedFlows],
+  );
+
+  useEffect(() => {
+    if (tlsFailureCount === 0 && !isPassthroughOpen) return;
+    getPassthroughHosts()
+      .then(setPassthroughHostList)
+      .catch(() => undefined);
+  }, [tlsFailureCount, isPassthroughOpen]);
 
   const visibleFlows = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -479,6 +547,8 @@ function App() {
         onClear={handleClear}
         onHistory={handleOpenHistory}
         onOpenLogs={() => void handleOpenLogs()}
+        passthroughCount={passthroughHosts.length}
+        onPassthrough={() => setIsPassthroughOpen(true)}
         onPause={() => void handlePause()}
         onPortChange={(nextPort) => {
           if (Number.isFinite(nextPort)) {
@@ -548,7 +618,12 @@ function App() {
             aria-orientation="vertical"
             title="Drag to resize panels (Double-click to reset)"
           />
-          <RequestDetails key={selectedFlow?.id ?? "empty"} flow={selectedFlow} />
+          <RequestDetails
+            key={selectedFlow?.id ?? "empty"}
+            flow={selectedFlow}
+            passthroughHosts={passthroughHosts}
+            onPassthroughHost={(host) => void handlePassthroughHost(host)}
+          />
         </section>
       ) : (
         <AnalyticsWorkspace
@@ -574,6 +649,19 @@ function App() {
         onClose={() => setIsCertificateOpen(false)}
         onRefresh={() => void refreshCertificateStatus()}
         onReveal={() => void handleRevealCertificate()}
+      />
+      <PassthroughPanel
+        open={isPassthroughOpen}
+        hosts={passthroughHosts}
+        autoEnabled={autoPassthroughEnabled}
+        onAutoChange={(enabled) => void handleAutoPassthroughChange(enabled)}
+        isSaving={isPassthroughSaving}
+        error={passthroughError}
+        onSave={(hosts) => void savePassthroughHosts(hosts)}
+        onClose={() => {
+          setIsPassthroughOpen(false);
+          setPassthroughError(null);
+        }}
       />
       <HistoryPanel
         open={isHistoryOpen}

@@ -3,10 +3,48 @@ import type { NetworkFlow } from "../../types/events";
 import { AnalyticsPanel } from "../analytics/AnalyticsPanel";
 import { BodyViewer } from "./body-viewer";
 import { IconCheck, IconCopy } from "../common/Icons";
+import { isHostPassthrough, isTlsFailure, tlsFailureReason } from "../../lib/tls-failure";
 
 type RequestDetailsProps = {
   flow: NetworkFlow | null;
+  passthroughHosts?: readonly string[];
+  onPassthroughHost?: (host: string) => void;
 };
+
+function TlsFailureNotice({
+  flow,
+  passthroughHosts,
+  onPassthroughHost,
+}: {
+  flow: NetworkFlow;
+  passthroughHosts: readonly string[];
+  onPassthroughHost?: (host: string) => void;
+}) {
+  const host = flow.host ?? "";
+  const alreadyPassthrough = isHostPassthrough(host, passthroughHosts);
+
+  return (
+    <div className="tls-failure-notice" role="note">
+      <p className="tls-failure-title">The device refused the proxy certificate for {host}</p>
+      <p className="tls-failure-text">
+        {alreadyPassthrough
+          ? `This usually means the app pins its certificate. ${host} is now forwarded without decryption, so the app connects on its next attempt; its requests to this host are not captured. Remove it under Passthrough to decrypt it again.`
+          : `This usually means the app pins its certificate, so it reports no network while its traffic goes through the proxy. Pass this host through to keep the app online; its requests to ${host} will then not be decrypted or captured.`}
+      </p>
+      <p className="tls-failure-reason">{tlsFailureReason(flow)}</p>
+      {onPassthroughHost && host ? (
+        <button
+          className="button"
+          type="button"
+          disabled={alreadyPassthrough}
+          onClick={() => onPassthroughHost(host)}
+        >
+          {alreadyPassthrough ? `${host} is passed through` : `Pass through ${host}`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
 
 type DetailTab =
   | "overview"
@@ -262,7 +300,11 @@ function WebSocketPanel({ flow }: { flow: NetworkFlow }) {
   );
 }
 
-export function RequestDetails({ flow }: RequestDetailsProps) {
+export function RequestDetails({
+  flow,
+  passthroughHosts = [],
+  onPassthroughHost,
+}: RequestDetailsProps) {
   const isAnalyticsFlow =
     flow?.analysis?.serviceId === "analytics" ||
     flow?.analysis?.serviceId === "attribution";
@@ -310,6 +352,14 @@ export function RequestDetails({ flow }: RequestDetailsProps) {
         </div>
         <CopyButton text={flow.url ?? ""} label="Copy URL" />
       </div>
+
+      {isTlsFailure(flow) ? (
+        <TlsFailureNotice
+          flow={flow}
+          passthroughHosts={passthroughHosts}
+          onPassthroughHost={onPassthroughHost}
+        />
+      ) : null}
 
       <nav className="details-tabs" role="tablist" aria-label="Request detail sections">
         {visibleTabs.map((tab) => (

@@ -41,6 +41,8 @@ type CaptureToolbarProps = {
   onCertificate: () => void;
   onHistory: () => void;
   onOpenLogs: () => void;
+  passthroughCount?: number;
+  onPassthrough?: () => void;
   onPause: () => void;
   onPortChange: (port: number) => void;
   onSearchChange: (query: string) => void;
@@ -68,6 +70,8 @@ export function CaptureToolbar({
   onCertificate,
   onHistory,
   onOpenLogs,
+  passthroughCount = 0,
+  onPassthrough,
   onPause,
   onPortChange,
   onSearchChange,
@@ -215,26 +219,45 @@ export function CaptureToolbar({
               onClick={onCertificate}
             >
               <IconCertificate size={14} />
-              <span>Certificate</span>
+              <span className="utility-label">Certificate</span>
             </button>
             <button
               className="button button-subtle"
               disabled={isProxyActive}
               title="View saved capture history"
+              aria-label="History"
               type="button"
               onClick={onHistory}
             >
               <IconHistory size={14} />
-              <span>History</span>
+              <span className="utility-label">History</span>
             </button>
+            {onPassthrough ? (
+              <button
+                className="button button-subtle"
+                title="Passthrough: hosts forwarded without decryption (for apps that pin their certificate)"
+                aria-label={`Passthrough hosts (${passthroughCount})`}
+                type="button"
+                onClick={onPassthrough}
+              >
+                <IconGlobe size={14} />
+                <span className="utility-label">Passthrough</span>
+                {passthroughCount > 0 ? (
+                  <span className="utility-count tabular-nums" aria-hidden="true">
+                    {passthroughCount}
+                  </span>
+                ) : null}
+              </button>
+            ) : null}
             <button
               className="button button-subtle"
               title="Open diagnostic logs"
+              aria-label="Logs"
               type="button"
               onClick={onOpenLogs}
             >
               <IconLogs size={14} />
-              <span>Logs</span>
+              <span className="utility-label">Logs</span>
             </button>
           </div>
         </div>

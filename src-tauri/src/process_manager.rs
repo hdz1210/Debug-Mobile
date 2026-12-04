@@ -218,6 +218,12 @@ impl CaptureManager {
         write_capture_state(&capture_state_path, true).inspect_err(|message| {
             self.mark_failed(&app, message.clone());
         })?;
+        let passthrough_path = passthrough_hosts_path(&app).inspect_err(|message| {
+            self.mark_failed(&app, message.clone());
+        })?;
+        let auto_passthrough_path = auto_passthrough_path(&app).inspect_err(|message| {
+            self.mark_failed(&app, message.clone());
+        })?;
 
         let mut command = Command::new(executable);
         command
@@ -235,6 +241,16 @@ impl CaptureManager {
             .arg(format!(
                 "appdbg_capture_state_file={}",
                 capture_state_path.display()
+            ))
+            .arg("--set")
+            .arg(format!(
+                "appdbg_passthrough_file={}",
+                passthrough_path.display()
+            ))
+            .arg("--set")
+            .arg(format!(
+                "appdbg_auto_passthrough_file={}",
+                auto_passthrough_path.display()
             ))
             .arg("--set")
             .arg("termlog_verbosity=error")
@@ -739,6 +755,95 @@ fn write_capture_state(path: &Path, enabled: bool) -> Result<(), String> {
         .map_err(|error| format!("Cannot update capture state: {error}"))
 }
 
+const MAX_PASSTHROUGH_HOSTS: usize = 200;
+
+fn passthrough_hosts_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app_runtime_directory(app)?.join("passthrough-hosts.txt"))
+}
+
+/// Lowercases a host, drops a leading `*.` and a trailing dot, and rejects
+/// anything that is not a plain DNS name or IPv4 address.
+fn normalize_passthrough_host(value: &str) -> Result<String, String> {
+    let trimmed = value.trim().to_ascii_lowercase();
+    let host = trimmed
+        .strip_prefix("*.")
+        .unwrap_or(&trimmed)
+        .trim_end_matches('.');
+    let valid = !host.is_empty()
+        && host.len() <= 253
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        });
+    if valid {
+        Ok(host.to_owned())
+    } else {
+        Err(format!("\"{}\" is not a valid host name.", value.trim()))
+    }
+}
+
+fn normalize_passthrough_hosts(hosts: &[String]) -> Result<Vec<String>, String> {
+    let mut normalized = Vec::new();
+    for host in hosts {
+        if host.trim().is_empty() {
+            continue;
+        }
+        let host = normalize_passthrough_host(host)?;
+        if !normalized.contains(&host) {
+            normalized.push(host);
+        }
+    }
+    if normalized.len() > MAX_PASSTHROUGH_HOSTS {
+        return Err(format!(
+            "At most {MAX_PASSTHROUGH_HOSTS} passthrough hosts are supported."
+        ));
+    }
+    Ok(normalized)
+}
+
+fn read_passthrough_hosts(path: &Path) -> Result<Vec<String>, String> {
+    match fs::read_to_string(path) {
+        Ok(content) => Ok(content
+            .lines()
+            .filter_map(|line| normalize_passthrough_host(line).ok())
+            .fold(Vec::new(), |mut hosts, host| {
+                if !hosts.contains(&host) {
+                    hosts.push(host);
+                }
+                hosts
+            })),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(format!("Cannot read passthrough hosts: {error}")),
+    }
+}
+
+fn write_passthrough_hosts(path: &Path, hosts: &[String]) -> Result<(), String> {
+    let mut content = hosts.join("\n");
+    if !content.is_empty() {
+        content.push('\n');
+    }
+    fs::write(path, content).map_err(|error| format!("Cannot save passthrough hosts: {error}"))
+}
+
+fn auto_passthrough_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app_runtime_directory(app)?.join("auto-passthrough.txt"))
+}
+
+/// Auto passthrough is on unless the user turned it off.
+fn read_auto_passthrough(path: &Path) -> bool {
+    fs::read_to_string(path)
+        .map(|content| content.trim() != "disabled")
+        .unwrap_or(true)
+}
+
+fn write_auto_passthrough(path: &Path, enabled: bool) -> Result<(), String> {
+    fs::write(path, if enabled { "enabled\n" } else { "disabled\n" })
+        .map_err(|error| format!("Cannot save auto passthrough setting: {error}"))
+}
+
 fn resolve_bridge_path(app: &AppHandle) -> Result<PathBuf, String> {
     let resource_path = app
         .path()
@@ -931,6 +1036,44 @@ pub fn get_capture_status(manager: tauri::State<'_, CaptureManager>) -> CaptureS
 }
 
 #[tauri::command]
+pub fn get_passthrough_hosts(app: AppHandle) -> Result<Vec<String>, String> {
+    read_passthrough_hosts(&passthrough_hosts_path(&app)?)
+}
+
+/// Saves the passthrough list. A running proxy picks it up on the next TLS
+/// connection, so no restart is needed.
+#[tauri::command]
+pub fn set_passthrough_hosts(app: AppHandle, hosts: Vec<String>) -> Result<Vec<String>, String> {
+    let normalized = normalize_passthrough_hosts(&hosts)?;
+    write_passthrough_hosts(&passthrough_hosts_path(&app)?, &normalized)?;
+    diagnostics::write_info(
+        &app,
+        "proxy",
+        &format!("Passthrough hosts updated ({} entries).", normalized.len()),
+    );
+    Ok(normalized)
+}
+
+#[tauri::command]
+pub fn get_auto_passthrough(app: AppHandle) -> Result<bool, String> {
+    Ok(read_auto_passthrough(&auto_passthrough_path(&app)?))
+}
+
+#[tauri::command]
+pub fn set_auto_passthrough(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    write_auto_passthrough(&auto_passthrough_path(&app)?, enabled)?;
+    diagnostics::write_info(
+        &app,
+        "proxy",
+        &format!(
+            "Auto passthrough {}.",
+            if enabled { "enabled" } else { "disabled" }
+        ),
+    );
+    Ok(enabled)
+}
+
+#[tauri::command]
 pub fn get_proxy_config(manager: tauri::State<'_, CaptureManager>) -> CaptureConfig {
     manager.lock_runtime().config.clone()
 }
@@ -939,7 +1082,9 @@ pub fn get_proxy_config(manager: tauri::State<'_, CaptureManager>) -> CaptureCon
 mod tests {
     use super::{
         CaptureConfig, CaptureManager, CaptureStatus, DEFAULT_BODY_LIMIT, MAX_BODY_LIMIT,
-        read_output_lines, write_capture_state,
+        normalize_passthrough_hosts, read_auto_passthrough, read_output_lines,
+        read_passthrough_hosts, write_auto_passthrough, write_capture_state,
+        write_passthrough_hosts,
     };
     use std::fs;
     use tempfile::tempdir;
@@ -1017,6 +1162,71 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&path).expect("state should be readable"),
             "paused\n"
+        );
+    }
+
+    #[test]
+    fn passthrough_hosts_are_normalized_and_validated() {
+        let hosts = normalize_passthrough_hosts(&[
+            " API.VietnamAirlines.com ".to_owned(),
+            "*.example.com".to_owned(),
+            "api.vietnamairlines.com.".to_owned(),
+            String::new(),
+            "10.0.0.1".to_owned(),
+        ])
+        .expect("hosts should be valid");
+        assert_eq!(
+            hosts,
+            vec!["api.vietnamairlines.com", "example.com", "10.0.0.1"]
+        );
+
+        for invalid in [
+            "https://example.com",
+            "exa mple.com",
+            "-bad.com",
+            "a..b",
+            "*",
+        ] {
+            assert!(
+                normalize_passthrough_hosts(&[invalid.to_owned()]).is_err(),
+                "{invalid} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn auto_passthrough_defaults_on_and_can_be_turned_off() {
+        let directory = tempdir().expect("temp directory should be created");
+        let path = directory.path().join("auto-passthrough.txt");
+
+        assert!(read_auto_passthrough(&path));
+        write_auto_passthrough(&path, false).expect("setting should be saved");
+        assert!(!read_auto_passthrough(&path));
+        write_auto_passthrough(&path, true).expect("setting should be saved");
+        assert!(read_auto_passthrough(&path));
+    }
+
+    #[test]
+    fn passthrough_hosts_round_trip_through_the_file() {
+        let directory = tempdir().expect("temp directory should be created");
+        let path = directory.path().join("passthrough-hosts.txt");
+
+        assert!(
+            read_passthrough_hosts(&path)
+                .expect("missing file is empty")
+                .is_empty()
+        );
+        let hosts = vec!["a.example.com".to_owned(), "b.example.com".to_owned()];
+        write_passthrough_hosts(&path, &hosts).expect("hosts should be saved");
+        assert_eq!(
+            read_passthrough_hosts(&path).expect("hosts should load"),
+            hosts
+        );
+        write_passthrough_hosts(&path, &[]).expect("empty list should be saved");
+        assert!(
+            read_passthrough_hosts(&path)
+                .expect("hosts should load")
+                .is_empty()
         );
     }
 

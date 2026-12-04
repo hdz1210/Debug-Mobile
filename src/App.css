@@ -3026,3 +3026,184 @@ tbody tr.selected td:first-child {
     border-right: 0;
   }
 }
+
+/* ==========================================================================
+   Rejected TLS handshakes and passthrough hosts
+   ========================================================================== */
+.tls-failure-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin: 0.75rem 1rem 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid #fcd34d;
+  border-radius: 0.4rem;
+  background: var(--color-warning-subtle);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.tls-failure-title {
+  margin: 0;
+  color: var(--text-primary);
+  font-weight: 650;
+}
+
+.tls-failure-text {
+  margin: 0;
+  max-width: 62ch;
+}
+
+.tls-failure-reason {
+  margin: 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  overflow-wrap: anywhere;
+}
+
+.passthrough-panel {
+  max-width: 34rem;
+}
+
+.passthrough-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.85rem 1.15rem;
+}
+
+.passthrough-intro {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.passthrough-add {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.passthrough-add .text-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.35rem;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+.passthrough-add .text-input:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+
+.passthrough-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.passthrough-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0.4rem 0.4rem 0.7rem;
+  border: 1px solid var(--border-default);
+  border-radius: 0.35rem;
+  background: var(--bg-surface);
+}
+
+.passthrough-list code {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.passthrough-auto {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border-default);
+  border-radius: 0.4rem;
+  background: var(--bg-subtle);
+  font-size: 0.78rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.passthrough-auto input {
+  margin-top: 0.15rem;
+}
+
+.passthrough-auto > span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.passthrough-auto-hint {
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+/* Toolbar utility buttons: never wrap labels; collapse secondary labels to
+   icons when the window is too narrow for the full row. */
+.utility-buttons .button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.utility-count {
+  padding: 0.02rem 0.38rem;
+  border-radius: 1rem;
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+@media (max-width: 1560px) {
+  .utility-buttons .button:not(.certificate-btn) .utility-label {
+    display: none;
+  }
+
+  .utility-buttons .button:not(.certificate-btn) {
+    padding-inline: 0.5rem;
+  }
+}
+
+/* Below this width the utilities no longer fit beside the tabs: move them to
+   their own row, where there is room for the labels again. */
+@media (max-width: 1240px) {
+  .toolbar-top-row {
+    grid-template-columns: auto 1fr;
+    gap: 0.6rem;
+  }
+
+  .toolbar-utilities {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+  }
+
+  .utility-buttons .button:not(.certificate-btn) .utility-label {
+    display: inline;
+  }
+
+  .utility-buttons .button:not(.certificate-btn) {
+    padding-inline: 0.7rem;
+  }
+}

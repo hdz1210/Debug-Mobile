@@ -1,6 +1,7 @@
 import type { NetworkFlow } from "../../types/events";
 import { analysisLabel } from "../analytics/analytics-format";
 import { IconDownload } from "../common/Icons";
+import { isTlsFailure } from "../../lib/tls-failure";
 
 type NetworkTableProps = {
   flows: NetworkFlow[];
@@ -213,8 +214,13 @@ export function NetworkTable({
                           ? "failed"
                           : String(flow.statusCode ?? "pending")
                       }
+                      title={flow.error}
                     >
-                      {flow.error ? "Failed" : (flow.statusCode ?? "Pending")}
+                      {isTlsFailure(flow)
+                        ? "TLS"
+                        : flow.error
+                          ? "Failed"
+                          : (flow.statusCode ?? "Pending")}
                     </span>
                   </td>
                   <td className="type-cell">{contentType(flow)}</td>
